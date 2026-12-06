@@ -1,5 +1,5 @@
 const CACHE = "echelle-v1";
-const FILES = ["./", "./index.html", "./manifest.json", "./icon.svg"];
+const FILES = ["./", "./index.html", "./manifest.json", "./icon.svg", "./fond.svg"];
 
 self.addEventListener("install", function (event) {
   event.waitUntil(caches.open(CACHE).then(function (c) { return c.addAll(FILES); }));
