@@ -1,0 +1,321 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Échelle de mots</title>
+<meta name="theme-color" content="#2b3a67">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<style>
+  :root { --bg:#f5f1e8; --fg:#1f2a44; --accent:#2b3a67; --ok:#2e7d4f; --err:#b3261e; --card:#ffffff; --muted:#6b7280; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background:var(--bg); color:var(--fg); min-height:100vh; display:flex; justify-content:center; }
+  main { width:100%; max-width:420px; padding:20px 16px calc(32px + env(safe-area-inset-bottom)); display:flex; flex-direction:column; gap:14px; }
+  h1 { margin:0; font-size:1.5rem; text-align:center; }
+  .targets { display:flex; justify-content:space-between; align-items:center; background:var(--card); border-radius:12px; padding:12px 14px; box-shadow:0 1px 3px rgba(0,0,0,.08); }
+  .target { text-align:center; }
+  .label { display:block; font-size:.75rem; color:var(--muted); text-transform:uppercase; letter-spacing:.08em; }
+  .word { font-family: ui-monospace, Menlo, Consolas, monospace; font-size:1.5rem; font-weight:700; letter-spacing:.15em; }
+  .arrow { color:var(--muted); font-size:1.4rem; }
+  .stats { display:flex; justify-content:space-around; font-size:.9rem; color:var(--muted); }
+  .stats b { color:var(--fg); }
+  #history { list-style:none; margin:0; padding:0; background:var(--card); border-radius:12px; min-height:140px; max-height:320px; overflow:auto; box-shadow:0 1px 3px rgba(0,0,0,.08); }
+  #history li { display:flex; justify-content:space-between; align-items:center; padding:9px 14px; border-bottom:1px solid #eee; font-family: ui-monospace, Menlo, Consolas, monospace; font-size:1.15rem; letter-spacing:.12em; }
+  #history li:last-child { border-bottom:none; }
+  #history li .step { font-family: system-ui, sans-serif; font-size:.75rem; color:var(--muted); letter-spacing:0; }
+  .chg { color:var(--err); font-weight:700; }
+  form { display:flex; gap:8px; }
+  input { flex:1; min-width:0; font-size:1.3rem; padding:12px; border:2px solid #cfcfcf; border-radius:10px; text-transform:uppercase; font-family: ui-monospace, Menlo, Consolas, monospace; letter-spacing:.15em; background:#fff; color:var(--fg); }
+  input:focus { outline:none; border-color:var(--accent); }
+  button { font-size:1rem; padding:12px 16px; border:2px solid var(--accent); border-radius:10px; background:var(--accent); color:#fff; cursor:pointer; }
+  button.secondary { background:#fff; color:var(--accent); }
+  button:disabled { opacity:.4; cursor:default; }
+  .row { display:flex; gap:8px; }
+  .row button { flex:1; }
+  #message { min-height:1.4em; text-align:center; font-weight:600; }
+  .ok { color:var(--ok); }
+  .err { color:var(--err); }
+  .note { font-size:.8rem; color:var(--muted); text-align:center; line-height:1.4; }
+  .modal { position:fixed; inset:0; background:rgba(15,20,35,.6); display:flex; align-items:center; justify-content:center; padding:20px; z-index:10; }
+  .modal[hidden] { display:none; }
+  .modal-box { background:var(--card); border-radius:14px; padding:20px; width:100%; max-width:340px; display:flex; flex-direction:column; gap:12px; text-align:center; }
+  .bar { height:8px; background:#e5e7eb; border-radius:4px; overflow:hidden; }
+  #ad-bar { height:100%; width:0%; background:var(--accent); transition:width .9s linear; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Échelle de mots</h1>
+
+  <div class="targets">
+    <div class="target"><span class="label">Départ</span><span class="word" id="start"></span></div>
+    <span class="arrow">→</span>
+    <div class="target"><span class="label">Arrivée</span><span class="word" id="target"></span></div>
+  </div>
+
+  <div class="stats">
+    <span>Coups : <b id="moves">0</b></span>
+    <span>Minimum : <b id="best">?</b></span>
+    <span>Victoires : <b id="wins">0</b></span>
+  </div>
+
+  <ol id="history" aria-label="Historique des mots"></ol>
+
+  <form id="form" autocomplete="off">
+    <input id="input" maxlength="4" autocapitalize="characters" autocorrect="off" spellcheck="false" placeholder="Mot suivant" aria-label="Mot suivant">
+    <button type="submit">Valider</button>
+  </form>
+
+  <div class="row">
+    <button type="button" class="secondary" id="undo">Annuler</button>
+    <button type="button" class="secondary" id="hint">Indice</button>
+    <button type="button" id="new">Nouvelle partie</button>
+  </div>
+
+  <div id="message" aria-live="polite"></div>
+  <p class="note">Change une seule lettre à chaque coup. Chaque mot doit exister dans le dictionnaire du jeu.</p>
+</main>
+
+<div id="ad-modal" class="modal" hidden>
+  <div class="modal-box">
+    <p id="ad-label">Publicité</p>
+    <div class="bar"><div id="ad-bar"></div></div>
+    <p class="note">Publicité simulée pour le test. Remplace-la par un vrai fournisseur avant publication.</p>
+    <button type="button" id="ad-close" disabled>Recevoir l'indice</button>
+  </div>
+</div>
+
+<script>
+(function () {
+  // Liste de départ, sans accents. Chaque mot doit exister en français.
+  // Pour une version publique, remplace cette liste par un dictionnaire sous licence commerciale.
+  const WORDS = ["ABRI", "ABUS", "ACES", "ACRE", "ACTE", "ADOS", "AERA", "AERE", "AFIN", "AGEE", "AGES", "AGIR", "AGIS", "AGIT", "AIDA", "AIDE", "AIES", "AIGU", "AILE", "AIMA", "AIME", "AINE", "AINS", "AIRA", "AIRE", "AIRS", "AISE", "ALLA", "ALLE", "ALLO", "ALOI", "ALPE", "ALTO", "AMAS", "AMES", "AMIE", "AMIS", "AMOK", "AMUI", "ANES", "ANGE", "ANIS", "ANSE", "ANTE", "AOUT", "APAS", "APRE", "APTE", "ARCS", "ARDU", "ARMA", "ARME", "ARTS", "AUBE", "AUGE", "AUNE", "AURA", "AUTO", "AVAL", "AVEC", "AVEN", "AVEU", "AVEZ", "AVIS", "AXAI", "AXAS", "AXAT", "AXEE", "AXER", "AXES", "AXEZ", "AZUR", "BABA", "BACS", "BADA", "BADE", "BAIE", "BAIL", "BAIN", "BAIS", "BALA", "BALE", "BALS", "BANC", "BANS", "BARD", "BARS", "BASA", "BASE", "BATA", "BATE", "BATI", "BATS", "BAUX", "BAVA", "BAVE", "BAYA", "BAYE", "BEAI", "BEAS", "BEAT", "BEAU", "BEBE", "BECS", "BEER", "BEES", "BEEZ", "BELA", "BELE", "BENI", "BENS", "BETE", "BEUR", "BIBI", "BIDE", "BIEF", "BIEN", "BIER", "BIFF", "BIGA", "BIGE", "BILA", "BILE", "BINA", "BINE", "BISA", "BISE", "BITA", "BITE", "BITS", "BLES", "BLEU", "BLOC", "BOAS", "BOER", "BOGU", "BOIS", "BOIT", "BOLS", "BOND", "BONI", "BONS", "BOOM", "BORD", "BORE", "BOTA", "BOTE", "BOUC", "BOUE", "BOUM", "BOUS", "BOUT", "BOXA", "BOXE", "BOYS", "BRAI", "BRAS", "BREF", "BRIN", "BRIO", "BRIS", "BROC", "BROU", "BRUI", "BRUN", "BRUS", "BRUT", "BUAI", "BUAS", "BUAT", "BUEE", "BUES", "BUIS", "BUME", "BURA", "BURE", "BUSA", "BUSE", "BUTA", "BUTE", "BUTS", "CABA", "CABE", "CABS", "CACA", "CADE", "CADI", "CAFE", "CAGE", "CAKE", "CALA", "CALE", "CALS", "CAMA", "CAME", "CAMP", "CANE", "CANS", "CAPA", "CAPE", "CAPS", "CARS", "CASA", "CASE", "CASH", "CAVA", "CAVE", "CEDA", "CEDE", "CELA", "CELE", "CENS", "CENT", "CEPS", "CERF", "CESA", "CESE", "CEUX", "CHAH", "CHAI", "CHAR", "CHAT", "CHEF", "CHER", "CHEZ", "CHIA", "CHIC", "CHIE", "CHOC", "CHOU", "CHUT", "CIAO", "CIEL", "CILS", "CIME", "CINQ", "CIRA", "CIRE", "CITA", "CITE", "CLAC", "CLAN", "CLEF", "CLES", "CLIC", "CLIN", "CLOS", "CLOU", "CLUB", "COCA", "COCO", "CODA", "CODE", "COIN", "COIT", "COKE", "COLA", "COLS", "COLT", "COMA", "CONE", "COQS", "CORS", "COSI", "COTA", "COTE", "COUA", "COUD", "COUE", "COUP", "COUR", "COUS", "COUT", "COUV", "CRIA", "CRIE", "CRIN", "CRIS", "CROC", "CRUE", "CRUS", "CRUT", "CUBA", "CUBE", "CUIT", "CULS", "CURA", "CURE", "CUVA", "CUVE", "DADA", "DAIM", "DAIS", "DAMA", "DAME", "DANS", "DARD", "DATE", "DECU", "DEFI", "DEJA", "DELA", "DEMI", "DENI", "DENT", "DEUX", "DEVI", "DIAS", "DICO", "DIEU", "DIME", "DINA", "DINE", "DIRA", "DIRE", "DISE", "DITE", "DITS", "DIVA", "DODO", "DOIS", "DOIT", "DOLA", "DOLE", "DOLS", "DOME", "DONC", "DONS", "DONT", "DOPA", "DOPE", "DORA", "DORE", "DORS", "DORT", "DOSA", "DOSE", "DOTA", "DOTE", "DOTS", "DOUX", "DRAP", "DRUP", "DRUS", "DUCE", "DUEL", "DUES", "DUIT", "DUNA", "DUNE", "DUOS", "DUPA", "DUPE", "DURA", "DURE", "DURS", "EAUX", "EBAT", "ECHO", "ECHU", "ECRU", "ECUS", "EDEN", "EDIT", "EGAL", "ELAN", "ELIS", "ELIT", "ELLE", "ELUE", "ELUS", "EMAI", "EMAN", "EMIS", "EMIT", "EMOI", "EMUE", "EMUS", "EMUT", "ENTE", "EPEE", "EPIA", "EPIE", "EPIS", "ERES", "ERGS", "ERRA", "ERRE", "ETAI", "ETAT", "ETES", "ETUI", "EUES", "EURO", "FACE", "FADA", "FADE", "FAIM", "FAIS", "FAIT", "FAIX", "FALA", "FALE", "FAME", "FANA", "FANE", "FANS", "FAON", "FARD", "FARO", "FARS", "FAUX", "FEES", "FELA", "FELE", "FERA", "FERS", "FETA", "FETE", "FEUE", "FEUS", "FEUX", "FEVE", "FIAI", "FIAS", "FIAT", "FIEE", "FIEF", "FIER", "FIES", "FIEZ", "FIGA", "FIGE", "FILA", "FILE", "FILM", "FILS", "FINE", "FINI", "FINS", "FION", "FIXA", "FIXE", "FLAC", "FLAN", "FLIC", "FLOC", "FLOP", "FLOT", "FLOU", "FLUX", "FOCI", "FOIE", "FOIN", "FOIS", "FOLS", "FOND", "FONT", "FORA", "FORE", "FORS", "FORT", "FOUE", "FOUR", "FOUS", "FOUT", "FRAC", "FRAI", "FRET", "FRIC", "FRIS", "FRIT", "FROC", "FUIE", "FUIR", "FUIS", "FUIT", "FUMA", "FUME", "FURE", "FUSA", "FUSE", "FUTS", "GAGA", "GAGE", "GAGS", "GAIE", "GAIN", "GAIS", "GALA", "GALE", "GALS", "GAMA", "GAME", "GANG", "GANS", "GANT", "GARA", "GARE", "GARS", "GATA", "GATE", "GAVE", "GAZE", "GEAI", "GELA", "GELE", "GELS", "GEMI", "GENA", "GENE", "GENS", "GERA", "GERE", "GITA", "GITE", "GLAS", "GLUI", "GNOU", "GOBA", "GOBE", "GODA", "GODE", "GOLF", "GONG", "GORA", "GORE", "GOUT", "GRAS", "GREA", "GREC", "GREE", "GRIL", "GRIS", "GROS", "GRUE", "GUEA", "GUEE", "GUES", "GUET", "GUIA", "GUIE", "HAIE", "HAIS", "HAIT", "HALA", "HALE", "HALO", "HAME", "HARO", "HATA", "HATE", "HAUT", "HAVA", "HAVE", "HAVI", "HELA", "HELE", "HERE", "HEUR", "HIER", "HOIR", "HORS", "HOTE", "HOUA", "HOUE", "HOUX", "HUAI", "HUAS", "HUAT", "HUEE", "HUER", "HUES", "HUEZ", "HUIS", "HUIT", "HUME", "HUNE", "IBIS", "IDEE", "IDEM", "ILES", "ILOT", "IMAM", "INCA", "INDE", "INDU", "INOX", "INSE", "IODE", "IONS", "IOTA", "IRAI", "IRAS", "IREZ", "IRIS", "ISBA", "ISSU", "IVRE", "JABS", "JADE", "JAIS", "JALE", "JARS", "JASA", "JASE", "JAZZ", "JEAN", "JETA", "JETE", "JETS", "JEUN", "JEUX", "JOBA", "JOBE", "JOIE", "JOLI", "JONC", "JOTA", "JOUA", "JOUE", "JOUG", "JOUR", "JUBE", "JUDO", "JUGE", "JUIN", "JUPE", "JURA", "JURE", "JURY", "JUTE", "KAKI", "KALI", "KAMI", "KANA", "KART", "KAVA", "KEPI", "KHAN", "KIEF", "KILO", "KILT", "KIWI", "KOLA", "KSAR", "LACS", "LADS", "LAIC", "LAID", "LAIE", "LAIN", "LAIS", "LAIT", "LAMA", "LAME", "LAND", "LAPA", "LAPE", "LAPS", "LARD", "LARE", "LASA", "LASE", "LASS", "LATA", "LATE", "LAVA", "LAVE", "LAYA", "LAYE", "LAYS", "LEGS", "LENT", "LESA", "LESE", "LEST", "LEUR", "LEVA", "LEVE", "LIAI", "LIAS", "LIAT", "LICE", "LIEE", "LIEN", "LIER", "LIES", "LIEU", "LIEZ", "LIGE", "LIMA", "LIME", "LINO", "LINS", "LION", "LIRA", "LIRE", "LISE", "LITA", "LITE", "LITS", "LOBA", "LOBE", "LOFA", "LOFE", "LOFS", "LOGE", "LOGO", "LOIN", "LOIR", "LOIS", "LONG", "LORI", "LORS", "LOTI", "LOTS", "LOUA", "LOUE", "LOUP", "LOVA", "LUAI", "LUAS", "LUAT", "LUES", "LUGE", "LUIS", "LUIT", "LUME", "LUNE", "LUTA", "LUTE", "LUTH", "LUTS", "LUXA", "LUXE", "MACH", "MACS", "MAGE", "MAIE", "MAIN", "MAIS", "MAKI", "MALE", "MALI", "MALT", "MAMA", "MAMY", "MANA", "MANS", "MARC", "MARE", "MARI", "MARS", "MASA", "MASE", "MATA", "MATE", "MATI", "MATS", "MAUX", "MAYA", "MAYO", "MEAT", "MECS", "MEDA", "MEDE", "MULE", "NAGE", "NAIN", "NAIS", "NAIT", "NAJA", "NANA", "NAOS", "NARD", "NASE", "NAZE", "NEFS", "NEMS", "NERF", "NETS", "NEUF", "NIAI", "NIAS", "NIAT", "NIDS", "NIEE", "NIER", "NIES", "NIET", "NIEZ", "NIFE", "NIPA", "NIXE", "NOCE", "NOEL", "NOIE", "NOIR", "NOIX", "NOMS", "NONE", "NORD", "NOTE", "NOUA", "NOUE", "NOUS", "NOVA", "NOVE", "NOYA", "NOYE", "NUAI", "NUAS", "NUAT", "NUEE", "NUER", "NUES", "NUEZ", "NUIS", "NUIT", "NULS", "OBEI", "OBUS", "OCRE", "ODES", "OGRE", "OIES", "OING", "OINT", "OLEA", "OMIS", "OMIT", "ONCE", "ONDE", "ONYX", "ONZE", "OPTA", "OPTE", "OPUS", "ORAL", "ORBE", "ORGE", "ORME", "ORNA", "ORNE", "OSAI", "OSAS", "OSAT", "OSEE", "OSER", "OSES", "OSEZ", "OTAI", "OTAS", "OTAT", "OTEE", "OTER", "OTES", "OTEZ", "OUIE", "OUIR", "OUIS", "OUIT", "OURS", "OUST", "PACT", "PAGE", "PAIE", "PAIN", "PAIR", "PAIS", "PAIT", "PAIX", "PALE", "PALI", "PAMA", "PAME", "PANA", "PANE", "PANS", "PAON", "PAPA", "PAPE", "PAPY", "PARA", "PARC", "PARE", "PARI", "PARS", "PART", "PARU", "PATE", "PATI", "PAVA", "PAVE", "PAYA", "PAYE", "PAYS", "PEAU", "PELA", "PELE", "PEND", "PENE", "PERE", "PERI", "PERS", "PESA", "PESE", "PETA", "PETE", "PETS", "PEUR", "PEUT", "PEUX", "PICA", "PICS", "PIED", "PIES", "PIEU", "PIFA", "PIFE", "PIFS", "PIGE", "PILA", "PILE", "PINS", "PION", "PIPA", "PIPE", "PIRE", "PISA", "PISE", "PITA", "PITE", "PLAN", "PLAT", "PLIA", "PLIE", "PLIS", "PLUS", "PNEU", "POIL", "POIS", "POIX", "POLE", "POLI", "POLO", "PONT", "PORC", "PORE", "PORT", "POSA", "POSE", "POTA", "POTE", "POTS", "POUF", "POUR", "POUX", "PRES", "PRET", "PRIA", "PRIE", "PRIS", "PRIT", "PRIX", "PROU", "PRUE", "PUAI", "PUAS", "PUAT", "PUCE", "PUEE", "PUER", "PUES", "PUEZ", "PUIS", "PUMA", "PUNA", "PUNE", "PUNI", "PUPE", "PURE", "PURS", "PUTE", "PUTS", "QUAI", "QUEL", "QUOI", "RACE", "RADA", "RADE", "RAGE", "RAIA", "RAIE", "RAIL", "RAIS", "RAIT", "RAJA", "RALA", "RALE", "RAMA", "RAME", "RAMI", "RANG", "RAPA", "RAPE", "RAPT", "RARE", "RASA", "RASE", "RATA", "RATE", "RATS", "RAVE", "RAVI", "RAYA", "RAYE", "REAC", "REAI", "REAS", "REAT", "RECU", "REEE", "REEL", "REER", "REES", "REEZ", "REIN", "REIS", "RELU", "REND", "RENE", "RENI", "REPU", "RETS", "REVA", "REVE", "RHUM", "RIAI", "RIAS", "RIAT", "RIDE", "RIDS", "RIEN", "RIER", "RIES", "RIEZ", "RIMA", "RIME", "RIRE", "RISI", "RITE", "RIVA", "RIVE", "RIXE", "ROBA", "ROBE", "ROBS", "ROCS", "RODA", "RODE", "ROIS", "ROLE", "ROND", "ROSA", "ROSE", "ROTI", "ROUA", "ROUE", "ROUF", "ROUI", "ROUX", "RUAI", "RUAS", "RUAT", "RUDE", "RUEE", "RUER", "RUES", "RUEZ", "RUGI", "RUMA", "RUME", "RUNE", "RUSA", "RUSE", "SACS", "SAGE", "SAIN", "SAIS", "SAIT", "SAKE", "SALA", "SALE", "SALI", "SANS", "SAPA", "SAPE", "SARI", "SAUF", "SAUL", "SAUR", "SAUT", "SCIA", "SCIE", "SEAU", "SECS", "SEIN", "SELS", "SEMA", "SEME", "SENS", "SENT", "SEPT", "SERA", "SERF", "SERS", "SERT", "SEUL", "SEVE", "SEXE", "SIED", "SIEN", "SIES", "SIET", "SILE", "SILO", "SIRE", "SISE", "SITE", "SODA", "SOFA", "SOIE", "SOIF", "SOIN", "SOIR", "SOIS", "SOIT", "SOJA", "SOLE", "SOLO", "SOLS", "SOMA", "SONO", "SONS", "SONT", "SORS", "SORT", "SOTS", "SOUE", "SOUM", "SOUS", "STUC", "SUAI", "SUAS", "SUAT", "SUBI", "SUCA", "SUCE", "SUCS", "SUEE", "SUER", "SUES", "SUEZ", "SUIE", "SUIF", "SUIS", "SUIT", "SURE", "SURS", "TACA", "TACE", "TACS", "TACT", "TAIE", "TAIN", "TAIS", "TAIT", "TALA", "TALC", "TALE", "TANA", "TANE", "TANG", "TANS", "TANT", "TAPA", "TAPE", "TAPI", "TARA", "TARD", "TARE", "TARI", "TARS", "TASA", "TASE", "TATA", "TATE", "TAUX", "TAXA", "TAXE", "TAXI", "TELE", "TELS", "TEND", "TENU", "TETE", "TETU", "THES", "THON", "TICS", "TIEN", "TIGE", "TINS", "TINT", "TIPA", "TIPE", "TIRA", "TIRE", "TIRS", "TISA", "TISE", "TOIT", "TOLA", "TOLE", "TOLU", "TOMA", "TOME", "TOND", "TONS", "TOPA", "TOPE", "TOPS", "TORD", "TORS", "TORT", "TOUA", "TOUE", "TOUR", "TOUS", "TOUT", "TOUX", "TRAC", "TRAM", "TRIA", "TRIE", "TRIO", "TRIS", "TROC", "TROP", "TROT", "TROU", "TRUC", "TUAI", "TUAS", "TUAT", "TUBA", "TUBE", "TUCS", "TUEE", "TUER", "TUES", "TUEZ", "TUFS", "TUNE", "TURC", "TUTU", "UBAC", "UNIE", "UNIR", "UNIS", "UREE", "URGE", "URNA", "URNE", "USAI", "USAS", "USAT", "USEE", "USER", "USES", "USEZ", "VAIN", "VAIR", "VAIS", "VALE", "VALS", "VALU", "VANS", "VARA", "VARE", "VARI", "VARS", "VASE", "VAUT", "VECU", "VEDA", "VELA", "VELE", "VELO", "VELU", "VEND", "VENT", "VENU", "VERS", "VERT", "VETA", "VETE", "VETU", "VEUX", "VEXA", "VEXE", "VICE", "VIDA", "VIDE", "VIES", "VIEZ", "VIFS", "VILE", "VILS", "VINS", "VINT", "VIOL", "VIRA", "VIRE", "VISA", "VISE", "VITE", "VIVA", "VIVE", "VOIE", "VOIR", "VOIS", "VOIT", "VOIX", "VOLA", "VOLE", "VOLS", "VOLT", "VOMI", "VONT", "VOTA", "VOTE", "VOUA", "VOUE", "VOUS", "VRAC", "VRAI", "VUES", "YEUX", "YOGA", "YOGI", "YUCA", "ZELE", "ZERO", "ZEST", "ZIGS", "ZINC", "ZONA", "ZONE", "ZOOS"];
+  const COMMON = ["ABRI", "AIDE", "AILE", "AIME", "AIRE", "AMIE", "AMIS", "ANGE", "ARME", "AUTO", "AVEC", "AVIS", "BAIN", "BANC", "BASE", "BEAU", "BIEN", "BLEU", "BLOC", "BOIS", "BOUT", "BRAS", "BREF", "CAGE", "CAFE", "CAVE", "CHAT", "CHEF", "CHER", "CHEZ", "CIEL", "CLAN", "CLOU", "COIN", "COUP", "COUR", "DAME", "DANS", "DATE", "DEUX", "DENT", "DIEU", "DIRE", "DOIT", "DONC", "DONT", "DOUX", "EAUX", "ETAT", "FAIT", "FAIM", "FAUX", "FEUX", "FILM", "FOIS", "FOND", "FORT", "FOUR", "GANT", "GARE", "GENS", "GOUT", "GROS", "HAUT", "HORS", "HUIT", "IDEE", "JOIE", "JOUR", "JEUX", "JUIN", "LAIT", "LIEN", "LIEU", "LIRE", "LONG", "LOIN", "MAIN", "MAIS", "MALE", "MARE", "NOIR", "NORD", "NOUS", "NUIT", "PAIN", "PART", "PAYS", "PEAU", "PEUR", "PEUT", "PIED", "PLUS", "POUR", "PRIX", "PUIS", "RARE", "RIEN", "ROSE", "SAGE", "SEUL", "SOIR", "SONT", "SANS", "SEPT", "SENS", "SOIT", "SOUS", "SUIS", "TANT", "TARD", "TETE", "TOIT", "TOUT", "TOUR", "TROP", "VENT", "VERT", "VERS", "VITE", "VOIR", "VOIX", "VOUS", "VRAI", "VIDE", "VAIS", "VEUX", "CELA", "AVEZ", "ETES"];
+  const WORD_SET = new Set(WORDS);
+  const LEN = 4;
+
+  function oneLetterApart(a, b) {
+    if (a.length !== b.length) return false;
+    let diff = 0;
+    for (let i = 0; i < a.length; i++) {
+      if (a[i] !== b[i] && ++diff > 1) return false;
+    }
+    return diff === 1;
+  }
+
+  const GRAPH = new Map(WORDS.map(w => [w, WORDS.filter(x => oneLetterApart(w, x))]));
+
+  function shortestPath(from, to) {
+    const prev = new Map([[from, null]]);
+    const queue = [from];
+    while (queue.length) {
+      const cur = queue.shift();
+      if (cur === to) break;
+      for (const nx of GRAPH.get(cur)) {
+        if (!prev.has(nx)) { prev.set(nx, cur); queue.push(nx); }
+      }
+    }
+    if (!prev.has(to)) return null;
+    const path = [];
+    for (let w = to; w !== null; w = prev.get(w)) path.unshift(w);
+    return path;
+  }
+
+  function componentOf(w) {
+    const seen = new Set([w]);
+    const queue = [w];
+    while (queue.length) {
+      const cur = queue.shift();
+      for (const n of GRAPH.get(cur)) {
+        if (!seen.has(n)) { seen.add(n); queue.push(n); }
+      }
+    }
+    return [...seen];
+  }
+
+  // Plus grande composante connexe : chaque partie tirée dedans est résoluble.
+  const visited = new Set();
+  let BIG = [];
+  for (const w of WORDS) {
+    if (visited.has(w)) continue;
+    const comp = componentOf(w);
+    comp.forEach(x => visited.add(x));
+    if (comp.length > BIG.length) BIG = comp;
+  }
+  // Mots de départ et d'arrivée : seulement les mots courants présents dans cette composante.
+  const bigSet = new Set(BIG);
+  const POOL = COMMON.filter(w => bigSet.has(w));
+  const ENDPOINTS = POOL.length >= 2 ? POOL : BIG;
+
+  function pickPuzzle() {
+    for (let tries = 0; tries < 200; tries++) {
+      const s = ENDPOINTS[Math.floor(Math.random() * ENDPOINTS.length)];
+      const t = ENDPOINTS[Math.floor(Math.random() * ENDPOINTS.length)];
+      if (s === t) continue;
+      const p = shortestPath(s, t);
+      if (p && p.length - 1 >= 3) return { start: s, target: t, best: p.length - 1 };
+    }
+    const s = ENDPOINTS[0], t = ENDPOINTS[ENDPOINTS.length - 1];
+    return { start: s, target: t, best: shortestPath(s, t).length - 1 };
+  }
+
+  // Persistance des victoires (ignorée si le stockage est indisponible).
+  function loadWins() {
+    try { return parseInt(localStorage.getItem("echelle_wins") || "0", 10) || 0; } catch (e) { return 0; }
+  }
+  function saveWins(n) {
+    try { localStorage.setItem("echelle_wins", String(n)); } catch (e) {}
+  }
+
+  const $ = id => document.getElementById(id);
+  const els = {
+    start: $("start"), target: $("target"), moves: $("moves"), best: $("best"),
+    wins: $("wins"), history: $("history"), form: $("form"), input: $("input"),
+    undo: $("undo"), hint: $("hint"), newGame: $("new"), message: $("message")
+  };
+
+  let state = null;
+  let wins = loadWins();
+
+  function say(text, cls) {
+    els.message.textContent = text;
+    els.message.className = cls || "";
+  }
+
+  function newGame() {
+    const p = pickPuzzle();
+    state = { start: p.start, target: p.target, best: p.best, history: [p.start], over: false };
+    say("");
+    els.input.value = "";
+    render();
+    els.input.focus();
+  }
+
+  function tryWord(raw) {
+    if (!state || state.over) return false;
+    const w = raw.trim().toUpperCase();
+    const cur = state.history[state.history.length - 1];
+    if (w.length !== LEN) { say("Le mot doit faire " + LEN + " lettres.", "err"); return false; }
+    if (!WORD_SET.has(w)) { say("Ce mot n'est pas dans le dictionnaire du jeu.", "err"); return false; }
+    if (state.history.includes(w)) { say("Tu as déjà utilisé ce mot.", "err"); return false; }
+    if (!oneLetterApart(cur, w)) { say("Change exactement une lettre du mot précédent.", "err"); return false; }
+
+    state.history.push(w);
+    if (w === state.target) {
+      state.over = true;
+      wins += 1;
+      saveWins(wins);
+      const moves = state.history.length - 1;
+      say("Bravo ! Arrivée en " + moves + " coup" + (moves > 1 ? "s" : "") + " (minimum : " + state.best + ").", "ok");
+    } else {
+      say("Bien joué !", "ok");
+    }
+    render();
+    return true;
+  }
+
+  function undo() {
+    if (!state || state.over || state.history.length <= 1) return;
+    state.history.pop();
+    say("Coup annulé.");
+    render();
+  }
+
+  function hintNow() {
+    if (!state || state.over) return;
+    const cur = state.history[state.history.length - 1];
+    const path = shortestPath(cur, state.target);
+    if (path && path.length > 1) say("Indice : essaie " + path[1] + ".");
+  }
+
+  // Publicité récompensée. Si window.REWARDED_AD_PROVIDER est défini, il est utilisé à la place
+  // de la publicité simulée. Il doit appeler onReward uniquement quand la vidéo est terminée.
+  function showRewardedAd(onReward) {
+    const provider = window.REWARDED_AD_PROVIDER;
+    if (typeof provider === "function") { provider(onReward); return; }
+    const modal = $("ad-modal"), bar = $("ad-bar"), label = $("ad-label"), close = $("ad-close");
+    let left = 5;
+    modal.hidden = false;
+    close.disabled = true;
+    bar.style.width = "0%";
+    label.textContent = "Publicité : " + left + " s";
+    const timer = setInterval(function () {
+      left -= 1;
+      bar.style.width = ((5 - left) / 5 * 100) + "%";
+      if (left > 0) {
+        label.textContent = "Publicité : " + left + " s";
+      } else {
+        clearInterval(timer);
+        label.textContent = "Publicité terminée";
+        close.disabled = false;
+      }
+    }, 1000);
+    close.onclick = function () { modal.hidden = true; onReward(); };
+  }
+
+  function requestHint() {
+    if (!state || state.over) return;
+    showRewardedAd(hintNow);
+  }
+
+  function wordNode(w, prev) {
+    const frag = document.createDocumentFragment();
+    for (let i = 0; i < w.length; i++) {
+      const span = document.createElement("span");
+      span.textContent = w[i];
+      if (prev && prev[i] !== w[i]) span.className = "chg";
+      frag.appendChild(span);
+    }
+    return frag;
+  }
+
+  function render() {
+    els.start.textContent = state.start;
+    els.target.textContent = state.target;
+    els.moves.textContent = String(state.history.length - 1);
+    els.best.textContent = String(state.best);
+    els.wins.textContent = String(wins);
+
+    els.history.textContent = "";
+    state.history.forEach((w, i) => {
+      const li = document.createElement("li");
+      const word = document.createElement("span");
+      word.appendChild(wordNode(w, i > 0 ? state.history[i - 1] : null));
+      const step = document.createElement("span");
+      step.className = "step";
+      step.textContent = i === 0 ? "départ" : "coup " + i;
+      li.appendChild(word);
+      li.appendChild(step);
+      els.history.appendChild(li);
+    });
+    els.history.scrollTop = els.history.scrollHeight;
+
+    const done = state.over;
+    els.input.disabled = done;
+    els.form.querySelector("button").disabled = done;
+    els.undo.disabled = done || state.history.length <= 1;
+    els.hint.disabled = done;
+  }
+
+  els.form.addEventListener("submit", function (e) {
+    e.preventDefault();
+    if (tryWord(els.input.value)) {
+      els.input.value = "";
+      els.input.focus();
+    }
+  });
+  els.undo.addEventListener("click", undo);
+  els.hint.addEventListener("click", requestHint);
+  els.newGame.addEventListener("click", newGame);
+
+  newGame();
+
+  if ("serviceWorker" in navigator && location.protocol.indexOf("http") === 0) {
+    navigator.serviceWorker.register("sw.js").catch(function () {});
+  }
+})();
+</script>
+</body>
+</html>
